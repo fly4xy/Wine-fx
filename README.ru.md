@@ -128,6 +128,9 @@ bash build.sh
 | 0028 winewayland-tray-menus-as-layer-surfaces | winewayland | под Wayland (KDE Plasma, композиторы на wlroots) меню значка трея открывается там, где кликнули по значку, и принимает клики: раньше его не было видно или оно было окном посреди экрана (Battle.net) | - |
 | 0029 win32u-tray-icons-statusnotifieritem-every-driver | win32u, explorer, winex11, winewayland | и под X11 значки трея попадают в трей рабочего стола как StatusNotifierItem со своими пикселями, а не копией своего окна через xembedsniproxy (KDE Plasma), которая была чёрной до клика | - |
 | 0030 ntdll-battle-net-gpu-in-process-under-wayland | ntdll | под Wayland окно Battle.net видно: он запускается с --in-process-gpu, и Chromium рисует в нём из процесса самого окна (его GPU-процесс рисовал в окне другого процесса, а winewayland такое не показывает), по-прежнему на GPU; запускаемые им игры не меняются | - |
+| 0031 winewayland-maximized-window-on-its-monitor | winewayland | окно, развёрнутое или полноэкранное на мониторе, и в Wine находится там, а не там, где было раньше: щелчки в главном окне Unreal Engine, развёрнутом на одном мониторе, больше не попадают в плавающее окно, развёрнутое на другом, и меню не обрезаются | - |
+| 0032 winewayland-owned-window-placed-as-new-windows | winewayland | подчинённое окно открывается там, куда композитор ставит новые окна (на мониторе с указателем), а не поверх владельца: вкладка Unreal Engine, вытащенная на другой монитор, открывает своё окно там | - |
+| 0033 winewayland-cursor-follows-drag-from-other-application | winewayland | курсор следует за файлами, перетаскиваемыми из другой программы (Dolphin): Content Browser Unreal Engine принимает их, а не отказывает | - |
 
 ## Патчи (Wine 11.7)
 

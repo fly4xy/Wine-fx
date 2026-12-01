@@ -126,6 +126,9 @@ before related fixes were merged (the descriptions inside still use those number
 | 0028 winewayland-tray-menus-as-layer-surfaces | winewayland | under Wayland (KDE Plasma, wlroots compositors), a tray icon's menu opens where the icon was clicked and takes clicks: it was not shown, or was a window in the middle of the screen (Battle.net) | - |
 | 0029 win32u-tray-icons-statusnotifieritem-every-driver | win32u, explorer, winex11, winewayland | under X11 too, tray icons go to the desktop's tray as StatusNotifierItem with their own pixels, not a copy of their window through xembedsniproxy (KDE Plasma), which stayed black until clicked | - |
 | 0030 ntdll-battle-net-gpu-in-process-under-wayland | ntdll | under Wayland Battle.net's window shows: it starts with --in-process-gpu, so Chromium draws in it from the window's own process (its GPU process drew in a window of another process, which winewayland cannot show), still on the GPU; the games it starts are not changed | - |
+| 0031 winewayland-maximized-window-on-its-monitor | winewayland | a window maximized or fullscreen on a monitor is there in Wine too, not where it was before: clicks in Unreal Engine's main window maximized on one monitor no longer go to a floating window maximized on the other, and menus are not cut short | - |
+| 0032 winewayland-owned-window-placed-as-new-windows | winewayland | an owned window opens where the compositor puts new windows (on the monitor with the pointer), not over its owner: a tab of Unreal Engine dragged out onto another monitor opens its window there | - |
+| 0033 winewayland-cursor-follows-drag-from-other-application | winewayland | the cursor follows files dragged in from another application (Dolphin): Unreal Engine's Content Browser takes the drop instead of refusing it | - |
 
 ## Patches (Wine 11.7)
 

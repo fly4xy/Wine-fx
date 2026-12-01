@@ -1,0 +1,53 @@
+From: Wine Fox
+Subject: [PATCH] winewayland: The cursor follows a drag from another application.
+
+A drag from another application (files from Dolphin) has no wl_pointer events: Wine's cursor
+stood where the pointer came into the window. Unreal Engine asks the widget under the cursor
+whether it takes the files (Slate's OnDragOver, and only when the cursor moved since the last
+one), not the point OLE is given, and its Content Browser refused every drop of files. Under X11
+the cursor is where the server's pointer is.
+
+The cursor moves with the wl_data_device enter and motion events, before the drag step is
+posted: the thread of the window gets posted messages before input, so the step sees the cursor
+moved, as on Windows (where a drag sends no mouse messages either).
+
+diff --git a/dlls/winewayland.drv/wayland_data_device.c b/dlls/winewayland.drv/wayland_data_device.c
+index 0b38874..cdbfb81 100644
+--- a/dlls/winewayland.drv/wayland_data_device.c
++++ b/dlls/winewayland.drv/wayland_data_device.c
+@@ -1032,6 +1032,8 @@ static void data_device_enter(void *data, struct wl_data_device *wl_data_device,
+     }
+     TRACE("hwnd %p, %u bytes of data\n", hwnd, entries_size);
+ 
++    /* the cursor goes where the drag is, before the drag step (see data_device_motion) */
++    wayland_pointer_drag_motion(hwnd, x_w, y_w, FALSE);
+     pthread_mutex_lock(&dnd.mutex);
+     if (dnd.offer) wayland_data_offer_destroy(dnd.offer);
+     free(dnd.entries);
+@@ -1065,13 +1067,25 @@ static void data_device_leave(void *data, struct wl_data_device *wl_data_device)
+ static void data_device_motion(void *data, struct wl_data_device *wl_data_device,
+                                uint32_t time, wl_fixed_t x_w, wl_fixed_t y_w)
+ {
++    HWND hwnd;
++
+     if (drag_hwnd) /* our drag */
+     {
+         drag_device_motion(data, wl_data_device, time, x_w, y_w);
+         return;
+     }
+     pthread_mutex_lock(&dnd.mutex);
+-    if (dnd.offer)
++    hwnd = dnd.offer ? dnd.hwnd : NULL;
++    pthread_mutex_unlock(&dnd.mutex);
++    /* A drag from another application has no wl_pointer events, the cursor stood where the pointer
++     * came in: Unreal Engine asks the widget under the cursor whether it takes the files (Slate's
++     * OnDragOver, when the cursor moved since the last one), not the point OLE is given, and its
++     * Content Browser refused every drop. Under X11 the cursor is where the server's pointer is.
++     * It moves before the drag step is posted: the window thread gets posted messages before
++     * input, so the step sees the cursor moved, as on Windows (no mouse messages there). */
++    if (hwnd) wayland_pointer_drag_motion(hwnd, x_w, y_w, FALSE);
++    pthread_mutex_lock(&dnd.mutex);
++    if (dnd.offer && dnd.hwnd == hwnd)
+     {
+         dnd.point = dnd_screen_point(dnd.hwnd, x_w, y_w);
+         dnd_post(DND_DRAG);

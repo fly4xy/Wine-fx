@@ -1,0 +1,28 @@
+From: Wine Fox
+Subject: [PATCH] winewayland: An owned window opens where the compositor puts new windows.
+
+Compositors place a toplevel that has a parent over its parent (KWin centres it on it), and
+Wayland gives no other way to say where a window goes. A tab Unreal Engine drags out of a window
+onto another monitor opened its new window over the main window, on the first monitor.
+
+An owned window gets its parent only once it has been shown (after its first configure): it is
+placed as other new windows are, on the monitor with the pointer, and is the parent's child from
+its next move or show on (above the owner, with it on the taskbar, as with 0014).
+
+diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+index 38b7860..9df275c 100644
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -642,6 +642,12 @@ static void wayland_win_data_update_parent(struct wayland_win_data *data)
+ 
+     /* a subsurface's objects share the union with the toplevel's ones */
+     if (!surface || !wayland_surface_is_toplevel(surface)) return;
++    /* Not before it is shown: compositors place a toplevel that has a parent over the parent (KWin
++     * centres it on it), and Wayland gives no other way to say where a window goes. A tab Unreal
++     * Engine drags out onto another monitor opened its window over the main one, on the first
++     * monitor; shown first, it is placed as other new windows are, on the monitor with the
++     * pointer. It is the parent's child from its next move or show on. */
++    if (!surface->current.serial) return;
+     if ((owner = NtUserGetWindowRelative(data->hwnd, GW_OWNER)) &&
+         (owner = NtUserGetAncestor(owner, GA_ROOT)) && owner != data->hwnd &&
+         (owner_data = wayland_win_data_get(owner)))

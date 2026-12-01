@@ -1,0 +1,189 @@
+From: Wine Fox
+Subject: [PATCH] winewayland: A maximized or fullscreen window is on the monitor it is shown on.
+
+Wayland does not tell where toplevels are, and a configure only resized a window in Wine: a
+window maximized on a second monitor kept the place it had before, on the first monitor or across
+both. The pointer over it got coordinates in another window or off the screen: Unreal Engine's
+clicks in its main window maximized on one monitor went to a floating window maximized on the
+other, which also took the keyboard as the active viewport, and menus were cut short.
+
+The output a surface entered last (wl_surface.enter) is kept, and a maximized or fullscreen
+toplevel is moved onto it in Wine's coordinates (WM_WAYLAND_ALIGN_WINDOW, as for moves by the
+compositor), as little as that takes: where it is on the output (under a panel) is not told
+either. It is checked on every configure and when the surface enters another output.
+
+diff --git a/dlls/winewayland.drv/wayland_output.c b/dlls/winewayland.drv/wayland_output.c
+index f0cdebb..836ad17 100644
+--- a/dlls/winewayland.drv/wayland_output.c
++++ b/dlls/winewayland.drv/wayland_output.c
+@@ -438,6 +438,36 @@ struct wl_output *wayland_output_at(int x, int y, POINT *pos)
+     return ret;
+ }
+ 
++/**********************************************************************
++ *          wayland_output_rect
++ *
++ * Where an output is on Wine's virtual screen (as in wayland_output_at). FALSE when it is not
++ * known (gone, or no mode yet).
++ */
++BOOL wayland_output_rect(struct wl_output *wl_output, RECT *rect)
++{
++    struct wayland_output *output, *primary = NULL;
++    BOOL ret = FALSE;
++
++    pthread_mutex_lock(&process_wayland.output_mutex);
++    wl_list_for_each(output, &process_wayland.output_list, link)
++    {
++        struct wayland_output_state *state = &output->current;
++
++        if (!state->current_mode) continue;
++        if (!primary) primary = output;
++        if (output->wl_output != wl_output) continue;
++        rect->left = state->logical_x - primary->current.logical_x;
++        rect->top = state->logical_y - primary->current.logical_y;
++        rect->right = rect->left + wayland_output_mode_width(state, state->current_mode);
++        rect->bottom = rect->top + wayland_output_mode_height(state, state->current_mode);
++        ret = TRUE;
++        break;
++    }
++    pthread_mutex_unlock(&process_wayland.output_mutex);
++    return ret;
++}
++
+ /**********************************************************************
+  *          WAYLAND_SystrayClickPos
+  *
+diff --git a/dlls/winewayland.drv/wayland_surface.c b/dlls/winewayland.drv/wayland_surface.c
+index 06ce6f1..504ca57 100644
+--- a/dlls/winewayland.drv/wayland_surface.c
++++ b/dlls/winewayland.drv/wayland_surface.c
+@@ -271,6 +271,79 @@ static const struct wp_fractional_scale_v1_listener wp_fractional_scale_listener
+     wp_fractional_scale_handle_scale
+ };
+ 
++/**********************************************************************
++ *          wayland_surface_keep_on_output
++ *
++ * Wayland does not tell where toplevels are, but a maximized or fullscreen one is on the output
++ * it entered. Configures only resize it in Wine, it kept the place it had before, often on
++ * another monitor or across two: the pointer over it got coordinates in another window or off
++ * the screen (Unreal's clicks in its window maximized on one monitor went to a floating window
++ * maximized on the other, and the menus were cut short). It is moved onto its output in Wine's
++ * coordinates, as little as that takes: where it is in it (under a panel) is not told either.
++ */
++void wayland_surface_keep_on_output(HWND hwnd)
++{
++    struct wayland_win_data *data;
++    struct wayland_surface *surface;
++    RECT out, visible;
++    int dx = 0, dy = 0;
++
++    if (!(data = wayland_win_data_get(hwnd))) return;
++    if ((surface = data->wayland_surface) && wayland_surface_is_toplevel(surface) &&
++        (surface->window.state & (WAYLAND_SURFACE_CONFIG_STATE_MAXIMIZED |
++                                  WAYLAND_SURFACE_CONFIG_STATE_FULLSCREEN)) &&
++        surface->output && wayland_output_rect(surface->output, &out))
++    {
++        visible = data->rects.visible;
++        OffsetRect(&visible, surface->align.x, surface->align.y);
++        if (visible.right - visible.left >= out.right - out.left || visible.left < out.left)
++            dx = out.left - visible.left;
++        else if (visible.right > out.right)
++            dx = out.right - visible.right;
++        if (visible.bottom - visible.top >= out.bottom - out.top || visible.top < out.top)
++            dy = out.top - visible.top;
++        else if (visible.bottom > out.bottom)
++            dy = out.bottom - visible.bottom;
++        surface->align.x += dx;
++        surface->align.y += dy;
++        if (dx || dy)
++            TRACE("hwnd=%p %s by %d,%d onto output %s\n", hwnd, wine_dbgstr_rect(&visible), dx, dy,
++                  wine_dbgstr_rect(&out));
++    }
++    wayland_win_data_release(data);
++    if (dx || dy) NtUserPostMessage(hwnd, WM_WAYLAND_ALIGN_WINDOW, dx, dy);
++}
++
++static void surface_handle_enter(void *private, struct wl_surface *wl_surface, struct wl_output *output)
++{
++    struct wayland_win_data *data;
++    HWND hwnd = private;
++
++    if (!(data = wayland_win_data_get(hwnd))) return;
++    if (data->wayland_surface && data->wayland_surface->wl_surface == wl_surface)
++        data->wayland_surface->output = output;
++    wayland_win_data_release(data);
++    wayland_surface_keep_on_output(hwnd);
++}
++
++static void surface_handle_leave(void *private, struct wl_surface *wl_surface, struct wl_output *output)
++{
++    struct wayland_win_data *data;
++    HWND hwnd = private;
++
++    if (!(data = wayland_win_data_get(hwnd))) return;
++    if (data->wayland_surface && data->wayland_surface->wl_surface == wl_surface &&
++        data->wayland_surface->output == output)
++        data->wayland_surface->output = NULL;
++    wayland_win_data_release(data);
++}
++
++static const struct wl_surface_listener surface_listener =
++{
++    surface_handle_enter,
++    surface_handle_leave,
++};
++
+ /**********************************************************************
+  *          wayland_surface_create
+  *
+@@ -296,7 +369,7 @@ struct wayland_surface *wayland_surface_create(HWND hwnd)
+         ERR("Failed to create wl_surface Wayland surface\n");
+         goto err;
+     }
+-    wl_surface_set_user_data(surface->wl_surface, hwnd);
++    wl_surface_add_listener(surface->wl_surface, &surface_listener, hwnd);
+ 
+     surface->wp_viewport =
+         wp_viewporter_get_viewport(process_wayland.wp_viewporter,
+diff --git a/dlls/winewayland.drv/waylanddrv.h b/dlls/winewayland.drv/waylanddrv.h
+index f51e904..d79bccd 100644
+--- a/dlls/winewayland.drv/waylanddrv.h
++++ b/dlls/winewayland.drv/waylanddrv.h
+@@ -366,6 +366,7 @@ struct wayland_surface
+     BOOL resizing;
+     BOOL interactive_resize;  /* we asked the compositor to resize it (SC_SIZE), until the pointer is back */
+     POINT align;              /* moves asked by WM_WAYLAND_ALIGN_WINDOW and not done yet */
++    struct wl_output *output; /* the output the surface entered last (wl_surface.enter) */
+     struct wayland_window_config window;
+     int content_width, content_height;
+     HCURSOR hcursor;
+@@ -392,6 +393,7 @@ BOOL wayland_output_create(uint32_t id, uint32_t version);
+ void wayland_output_destroy(struct wayland_output *output);
+ void wayland_output_use_xdg_extension(struct wayland_output *output);
+ struct wl_output *wayland_output_at(int x, int y, POINT *pos);
++BOOL wayland_output_rect(struct wl_output *wl_output, RECT *rect);
+ 
+ /**********************************************************************
+  *          Wayland surface
+@@ -427,6 +429,7 @@ void wayland_surface_set_title(struct wayland_surface *surface, LPCWSTR title);
+ void wayland_surface_assign_icon(struct wayland_surface *surface);
+ void wayland_surface_set_icon_buffer(struct wayland_surface *surface, UINT type, const ICONINFO *ii);
+ void wayland_surface_set_opacity(struct wayland_surface *surface, BYTE alpha, UINT flags);
++void wayland_surface_keep_on_output(HWND hwnd);
+ void wayland_client_surface_set_opacity(struct wayland_client_surface *client, BYTE alpha, UINT flags);
+ 
+ static inline BOOL wayland_surface_is_toplevel(struct wayland_surface *surface)
+diff --git a/dlls/winewayland.drv/window.c b/dlls/winewayland.drv/window.c
+index 9d78bb8..38b7860 100644
+--- a/dlls/winewayland.drv/window.c
++++ b/dlls/winewayland.drv/window.c
+@@ -892,6 +892,8 @@ static void wayland_configure_window(HWND hwnd)
+     }
+ 
+     NtUserSetRawWindowPos(hwnd, rect, flags, FALSE);
++    /* maximized or fullscreen now: onto its output (the move above is left to the window) */
++    wayland_surface_keep_on_output(hwnd);
+ }
+ 
+ /**********************************************************************
